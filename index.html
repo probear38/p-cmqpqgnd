@@ -35,7 +35,7 @@
   <p class="hint">這是加密練習頁，輸入密碼後才能開啟。</p>
   <label class="field" for="pw">密碼</label>
   <input id="pw" name="password" type="password" autocomplete="current-password" enterkeyhint="go" required>
-  <label class="row"><input id="remember" type="checkbox" checked> 在這台裝置記住密碼</label>
+  <label class="row"><input id="remember" type="checkbox"> 在這台裝置記住（只存解密金鑰，不存密碼）</label>
   <button id="go" type="submit">進入</button>
   <div id="err" role="alert"></div>
   <div id="status"></div>
@@ -44,8 +44,9 @@
 <script>
 (function () {
   const ITER_MIN = 200000;
-  const STORE_KEY = "k.r";
-  const payloadUrl = "payload.bin?h=c77e71f13d4030cf";
+  const STORE_KEY = "k.d";   // {s: salt b64, k: AES key b64} — derived key only, never the password
+  const OLD_KEY = "k.r";     // old versions stored the plaintext password here: always delete
+  const payloadUrl = "payload.bin?h=32943084074fbf97";
   const $ = (id) => document.getElementById(id);
   const enc = new TextEncoder();
   const dec = new TextDecoder();
@@ -69,13 +70,15 @@
     return files;
   }
 
-  async function derive(password, salt, iter) {
+  async function derive(password, salt, iter, extractable) {
     const mat = await crypto.subtle.importKey("raw", enc.encode(password), "PBKDF2", false, ["deriveKey"]);
     return crypto.subtle.deriveKey(
       { name: "PBKDF2", salt: salt, iterations: iter, hash: "SHA-256" },
-      mat, { name: "AES-GCM", length: 256 }, false, ["decrypt"]
+      mat, { name: "AES-GCM", length: 256 }, !!extractable, ["decrypt"]
     );
   }
+  const b64 = (u8) => btoa(String.fromCharCode.apply(null, Array.from(u8)));
+  const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 
   async function download(url, onProg) {
     const res = await fetch(url, { cache: "no-cache" });
@@ -111,8 +114,7 @@
     return { iter, salt, iv, ct };
   }
 
-  async function decrypt(password, payload) {
-    const key = await derive(password, payload.salt, payload.iter);
+  async function decryptWith(key, payload) {
     const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: payload.iv }, key, payload.ct);
     return unpack(new Uint8Array(plain));
   }
@@ -172,7 +174,7 @@
     });
   }
 
-  async function openWith(password) {
+  async function openWith(password, saved, remember) {
     $("err").textContent = "";
     $("go").disabled = true;
     $("status").textContent = "下載中…";
@@ -189,7 +191,21 @@
     $("bar").style.width = "100%";
     $("status").textContent = "解密中…";
     const payload = parsePayload(bytes);
-    const files = await decrypt(password, payload);
+    let key;
+    if (saved) {
+      // stored key only works for the same publish (same salt); otherwise ask for the password again
+      if (saved.s !== b64(payload.salt)) { const e = new Error("stale"); e.name = "StaleKey"; throw e; }
+      key = await crypto.subtle.importKey("raw", unb64(saved.k), { name: "AES-GCM" }, false, ["decrypt"]);
+    } else {
+      key = await derive(password, payload.salt, payload.iter, remember);
+    }
+    const files = await decryptWith(key, payload);
+    if (!saved) {
+      if (remember) {
+        const raw = new Uint8Array(await crypto.subtle.exportKey("raw", key));
+        localStorage.setItem(STORE_KEY, JSON.stringify({ s: b64(payload.salt), k: b64(raw) }));
+      } else localStorage.removeItem(STORE_KEY);
+    }
     $("status").textContent = "載入中…";
     await boot(files);
   }
@@ -201,9 +217,7 @@
     const remember = $("remember") && $("remember").checked;
     if (!password) return;
     try {
-      await openWith(password);
-      if (remember) localStorage.setItem(STORE_KEY, password);
-      else localStorage.removeItem(STORE_KEY);
+      await openWith(password, null, remember);
     } catch (err) {
       $("go").disabled = false;
       $("barwrap").style.display = "none";
@@ -218,15 +232,20 @@
     }
   });
 
-  try {
-    const saved = localStorage.getItem(STORE_KEY);
-    if (saved) {
-      $("pw").value = saved;
-      $("remember").checked = true;
-      $("status").textContent = "正在用這台裝置記住的密碼開啟…";
-      form.requestSubmit();
-    }
-  } catch (e) {}
+  try { localStorage.removeItem(OLD_KEY); } catch (e) {}
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(STORE_KEY) || "null"); } catch (e) {}
+  if (saved && saved.s && saved.k) {
+    $("remember").checked = true;
+    $("status").textContent = "正在用這台裝置記住的金鑰開啟…";
+    openWith(null, saved, true).catch((err) => {
+      localStorage.removeItem(STORE_KEY);
+      $("go").disabled = false;
+      $("barwrap").style.display = "none";
+      $("status").textContent = "";
+      $("err").textContent = err && err.name === "StaleKey" ? "頁面已更新，請再輸入一次密碼。" : "記住的金鑰無法使用，請再輸入一次密碼。";
+    });
+  }
 })();
 </script>
 </body>
