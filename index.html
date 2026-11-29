@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex,nofollow,noarchive">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>練習頁面</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: #0e1014; color: #eee; font-family: -apple-system, BlinkMacSystemFont, "PingFang TC", "Noto Sans TC", "Helvetica Neue", sans-serif; }
+  body { display: flex; align-items: center; justify-content: center; padding: 24px 20px calc(24px + env(safe-area-inset-bottom)); }
+  #gate { width: 100%; max-width: 360px; }
+  h1 { font-size: 1.15rem; font-weight: 600; margin: 0 0 8px; letter-spacing: .04em; text-align: center; }
+  p.hint { margin: 0 0 20px; color: #9aa3ad; font-size: 14px; text-align: center; }
+  label.field { display: block; font-size: 13px; color: #c5cdd6; margin-bottom: 6px; }
+  #pw { width: 100%; font-size: 16px; line-height: 1.4; padding: 12px 14px; border-radius: 10px; border: 1px solid #3a414b; background: #1a1e24; color: #fff; outline: none; }
+  #pw:focus { border-color: #7aa2ff; }
+  .row { display: flex; align-items: center; gap: 8px; margin: 14px 0 18px; font-size: 14px; color: #c5cdd6; }
+  .row input { width: 18px; height: 18px; accent-color: #7aa2ff; }
+  #go { width: 100%; font-size: 17px; font-weight: 600; padding: 12px; border: 0; border-radius: 12px; background: #3b6fff; color: #fff; cursor: pointer; }
+  #go:disabled { opacity: .55; cursor: default; }
+  #err { min-height: 1.4em; margin: 12px 0 0; color: #ff7a7a; font-size: 14px; text-align: center; }
+  #status { margin-top: 10px; color: #9aa3ad; font-size: 14px; text-align: center; }
+  #barwrap { height: 4px; background: #2a3038; border-radius: 4px; margin-top: 14px; overflow: hidden; display: none; }
+  #bar { height: 100%; width: 0; background: #7aa2ff; }
+</style>
+</head>
+<body>
+<form id="gate" autocomplete="on">
+  <h1>請輸入密碼</h1>
+  <p class="hint">這是加密練習頁，輸入密碼後才能開啟。</p>
+  <label class="field" for="pw">密碼</label>
+  <input id="pw" name="password" type="password" autocomplete="current-password" enterkeyhint="go" required>
+  <label class="row"><input id="remember" type="checkbox" checked> 在這台裝置記住密碼</label>
+  <button id="go" type="submit">進入</button>
+  <div id="err" role="alert"></div>
+  <div id="status"></div>
+  <div id="barwrap"><div id="bar"></div></div>
+</form>
+<script>
+(function () {
+  const ITER_MIN = 200000;
+  const STORE_KEY = "k.r";
+  const payloadUrl = "payload.bin?h=cff1dd7d92d90f5b";
+  const $ = (id) => document.getElementById(id);
+  const enc = new TextEncoder();
+  const dec = new TextDecoder();
+
+  function mime(path) {
+    const e = path.split(".").pop().toLowerCase();
+    return ({ html: "text/html", css: "text/css", js: "text/javascript", json: "application/json", mp3: "audio/mpeg", txt: "text/plain" })[e] || "application/octet-stream";
+  }
+
+  function unpack(buf) {
+    const v = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+    let o = 0;
+    const n = v.getUint32(o); o += 4;
+    const files = Object.create(null);
+    for (let i = 0; i < n; i++) {
+      const pl = v.getUint16(o); o += 2;
+      const path = dec.decode(buf.subarray(o, o + pl)); o += pl;
+      const dl = v.getUint32(o); o += 4;
+      files[path] = buf.slice(o, o + dl); o += dl;
+    }
+    return files;
+  }
+
+  async function derive(password, salt, iter) {
+    const mat = await crypto.subtle.importKey("raw", enc.encode(password), "PBKDF2", false, ["deriveKey"]);
+    return crypto.subtle.deriveKey(
+      { name: "PBKDF2", salt: salt, iterations: iter, hash: "SHA-256" },
+      mat, { name: "AES-GCM", length: 256 }, false, ["decrypt"]
+    );
+  }
+
+  async function download(url, onProg) {
+    const res = await fetch(url, { cache: "no-cache" });
+    if (!res.ok) throw new Error("下載失敗（" + res.status + "）");
+    const total = Number(res.headers.get("content-length")) || 0;
+    if (!res.body || !res.body.getReader) return new Uint8Array(await res.arrayBuffer());
+    const reader = res.body.getReader();
+    const chunks = [];
+    let rec = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      rec += value.byteLength;
+      if (onProg) onProg(rec, total);
+    }
+    const out = new Uint8Array(rec);
+    let p = 0;
+    for (const c of chunks) { out.set(c, p); p += c.byteLength; }
+    return out;
+  }
+
+  function parsePayload(bytes) {
+    if (bytes.byteLength < 4 + 4 + 16 + 12 + 16) throw new Error("檔案不完整");
+    const magic = dec.decode(bytes.subarray(0, 4));
+    if (magic !== "SLM1") throw new Error("檔案格式不對");
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const iter = view.getUint32(4);
+    if (iter < ITER_MIN) throw new Error("加密參數無效");
+    const salt = bytes.subarray(8, 24);
+    const iv = bytes.subarray(24, 36);
+    const ct = bytes.subarray(36);
+    return { iter, salt, iv, ct };
+  }
+
+  async function decrypt(password, payload) {
+    const key = await derive(password, payload.salt, payload.iter);
+    const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: payload.iv }, key, payload.ct);
+    return unpack(new Uint8Array(plain));
+  }
+
+  function patchFetch(files) {
+    const orig = window.fetch.bind(window);
+    window.fetch = function (input, init) {
+      let u = typeof input === "string" ? input : (input && input.url);
+      if (u) {
+        try { u = decodeURIComponent(u); } catch (e) {}
+        try {
+          const base = new URL("./", location.href).href;
+          if (u.indexOf(base) === 0) u = u.slice(base.length);
+        } catch (e) {}
+        u = u.replace(/^\.\//, "").split("?")[0];
+        if (files[u]) return Promise.resolve(new Response(files[u], { headers: { "Content-Type": mime(u) } }));
+      }
+      return orig(input, init);
+    };
+  }
+
+  function boot(files) {
+    const urls = Object.create(null);
+    Object.keys(files).forEach((p) => {
+      urls[p] = URL.createObjectURL(new Blob([files[p]], { type: mime(p) }));
+    });
+    patchFetch(files);
+    const html = dec.decode(files["index.html"]);
+    const parsed = new DOMParser().parseFromString(html, "text/html");
+    document.title = parsed.title || document.title;
+    document.documentElement.lang = parsed.documentElement.lang || "zh-Hant";
+    // keep noindex; add app stylesheet
+    const oldLinks = document.head.querySelectorAll("link[rel='stylesheet'], style");
+    oldLinks.forEach((n) => n.remove());
+    const css = document.createElement("link");
+    css.rel = "stylesheet";
+    css.href = urls["style.css"];
+    document.head.appendChild(css);
+    const bodyHtml = parsed.body.innerHTML;
+    document.body.innerHTML = bodyHtml;
+    document.body.querySelectorAll("script").forEach((s) => s.remove());
+    const order = ["vendor/three.min.js", "vendor/OrbitControls.js", "data.js", "planner.js", "app.js"];
+    return new Promise((resolve, reject) => {
+      const loadNext = (i) => {
+        if (i >= order.length) return resolve();
+        const p = order[i];
+        if (!urls[p]) return reject(new Error("缺少檔案：" + p));
+        const s = document.createElement("script");
+        s.src = urls[p];
+        s.async = false;
+        s.onload = () => loadNext(i + 1);
+        s.onerror = () => reject(new Error("腳本載入失敗：" + p));
+        document.body.appendChild(s);
+      };
+      if (css.sheet) loadNext(0);
+      else { css.onload = () => loadNext(0); css.onerror = () => loadNext(0); }
+    });
+  }
+
+  async function openWith(password) {
+    $("err").textContent = "";
+    $("go").disabled = true;
+    $("status").textContent = "下載中…";
+    $("barwrap").style.display = "block";
+    const bytes = await download(payloadUrl, (rec, total) => {
+      if (total) {
+        const pct = Math.min(100, Math.round(rec / total * 100));
+        $("bar").style.width = pct + "%";
+        $("status").textContent = "下載中… " + pct + "%";
+      } else {
+        $("status").textContent = "下載中… " + Math.round(rec / 1048576) + " MB";
+      }
+    });
+    $("bar").style.width = "100%";
+    $("status").textContent = "解密中…";
+    const payload = parsePayload(bytes);
+    const files = await decrypt(password, payload);
+    $("status").textContent = "載入中…";
+    await boot(files);
+  }
+
+  const form = $("gate");
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const password = $("pw").value;
+    const remember = $("remember") && $("remember").checked;
+    if (!password) return;
+    try {
+      await openWith(password);
+      if (remember) localStorage.setItem(STORE_KEY, password);
+      else localStorage.removeItem(STORE_KEY);
+    } catch (err) {
+      $("go").disabled = false;
+      $("barwrap").style.display = "none";
+      $("status").textContent = "";
+      const msg = String(err && err.message || err);
+      if (/OperationError|decrypt|DOMException/i.test(String(err)) || (err && err.name === "OperationError")) {
+        $("err").textContent = "密碼不正確，請再試一次。";
+        localStorage.removeItem(STORE_KEY);
+      } else {
+        $("err").textContent = msg || "開啟失敗，請再試一次。";
+      }
+    }
+  });
+
+  try {
+    const saved = localStorage.getItem(STORE_KEY);
+    if (saved) {
+      $("pw").value = saved;
+      $("remember").checked = true;
+      $("status").textContent = "正在用這台裝置記住的密碼開啟…";
+      form.requestSubmit();
+    }
+  } catch (e) {}
+})();
+</script>
+</body>
+</html>
