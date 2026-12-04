@@ -46,7 +46,7 @@
   const ITER_MIN = 200000;
   const STORE_KEY = "k.d";   // {s: salt b64, k: AES key b64} — derived key only, never the password
   const OLD_KEY = "k.r";     // old versions stored the plaintext password here: always delete
-  const payloadUrl = "payload.bin?h=06f0cf61a603b9d1";
+  const payloadUrl = "payload.bin?h=82b0d1c989de6be3";
   const $ = (id) => document.getElementById(id);
   const enc = new TextEncoder();
   const dec = new TextDecoder();
@@ -156,7 +156,9 @@
     const bodyHtml = parsed.body.innerHTML;
     document.body.innerHTML = bodyHtml;
     document.body.querySelectorAll("script").forEach((s) => s.remove());
-    const order = ["vendor/three.min.js", "vendor/OrbitControls.js", "data.js", "planner.js", "app.js"];
+    // 依 index.html 的 <script src> 順序載入（新增 rig.js／moves.js 等檔不用再改這裡）
+    let order = Array.from(parsed.querySelectorAll("script[src]")).map((s) => s.getAttribute("src").replace(/^\.\//, ""));
+    if (!order.length) order = ["vendor/three.min.js", "vendor/OrbitControls.js", "data.js", "planner.js", "app.js"];
     return new Promise((resolve, reject) => {
       const loadNext = (i) => {
         if (i >= order.length) return resolve();
