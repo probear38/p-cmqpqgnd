@@ -5,9 +5,13 @@
 <meta name="robots" content="noindex,nofollow,noarchive">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1">
 <meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0f1424">
 <title>練習頁面</title>
 <link rel="icon" href="data:,">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="manifest" href="manifest.webmanifest">
 <style>
   :root { color-scheme: dark; }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -46,14 +50,14 @@
   const ITER_MIN = 200000;
   const STORE_KEY = "k.d";   // {s: salt b64, k: AES key b64} — derived key only, never the password
   const OLD_KEY = "k.r";     // old versions stored the plaintext password here: always delete
-  const payloadUrl = "payload.bin?h=b22646b5cd8468d9";
+  const payloadUrl = "payload.bin?h=8d717c551ec48018";
   const $ = (id) => document.getElementById(id);
   const enc = new TextEncoder();
   const dec = new TextDecoder();
 
   function mime(path) {
     const e = path.split(".").pop().toLowerCase();
-    return ({ html: "text/html", css: "text/css", js: "text/javascript", json: "application/json", mp3: "audio/mpeg", txt: "text/plain" })[e] || "application/octet-stream";
+    return ({ html: "text/html", css: "text/css", js: "text/javascript", json: "application/json", mp3: "audio/mpeg", txt: "text/plain", png: "image/png", webmanifest: "application/manifest+json" })[e] || "application/octet-stream";
   }
 
   function unpack(buf) {
